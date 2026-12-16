@@ -36,6 +36,13 @@ local COLOR_TRIGGER_CHANNEL = {
     [718] = 3, [743] = 4, [744] = -8, [900] = -5, [915] = -6,
 }
 
+-- ID, которых нет в таблицах GDObjectIds
+local EXTRA_IDS = { [3022] = "TeleportTrigger" }
+-- 747: входной портал GD. Выход отдельным объектом не сохраняется,
+-- в свойстве 54 лежит только его смещение по высоте.
+local TELEPORT_ENTRY_ID = 747
+local TELEPORT_EXIT_ID = 2064
+
 local function number(value, fallback)
     return tonumber(value) or fallback
 end
@@ -371,7 +378,7 @@ end
 local function makeBlock(sourceObject)
     local p = sourceObject.properties or {}
     local gdId = tonumber(sourceObject.id)
-    local name = gdId and (GDObjectIds.toDw[gdId] or GDObjectIds.probableToDw[gdId])
+    local name = gdId and (GDObjectIds.toDw[gdId] or GDObjectIds.probableToDw[gdId] or EXTRA_IDS[gdId])
     local toolboxId = name and Toolbox.nameIndexed[name]
 
     if not toolboxId then
@@ -438,6 +445,15 @@ local function makeBlock(sourceObject)
     if prop(p, 31) and objectData:GetSpecialValue("text") ~= nil then
         objectData:SetSpecialValue("text", decodeBase64(tostring(prop(p, 31))))
     end
+    -- Настройки телепорт-порталов и телепорт-орба
+    local targetGroup = tonumber(prop(p, 51))
+    if targetGroup and objectData:GetSpecialValue("group_id") ~= nil then
+        objectData:SetSpecialValue("group_id", targetGroup)
+    end
+    if enabled(prop(p, 87)) then
+        objectData:SetSpecialValue("multi", true)
+    end
+
     if enabled(prop(p, 96)) then
         objectData:SetExtra("NoGlow")
     end
@@ -449,6 +465,21 @@ local function makeBlock(sourceObject)
     end
 
     return objectData
+end
+
+-- Второй портал пары 747
+local function makeTeleportExit(sourceObject)
+    local properties = table.clone(sourceObject.properties or {})
+    local offset = number(prop(properties, 54), 0)
+    if offset == 0 then
+        warn("[LevelLoader] У портала 747 нет свойства 54, выход поставлен в ту же точку")
+    end
+
+    local exitObject = table.clone(sourceObject)
+    exitObject.id = TELEPORT_EXIT_ID
+    exitObject.y = number(sourceObject.y, 0) + offset
+    exitObject.properties = properties
+    return makeBlock(exitObject)
 end
 
 local function clearLevel(editor)
@@ -472,6 +503,9 @@ local function clearLevel(editor)
         level:removeObject(part)
         breathe()
     end
+
+    -- Забываем старые пары порталов
+    level:reloadLinker()
 
     -- Старые команды Undo ссылаются на удалённые блоки
     local history = editor.historyManager
@@ -514,11 +548,24 @@ function Loader.LoadInto(editor, source)
     local level = editor.level
     local blocks = {}
     local skipped, missing = 0, {}
+    local pairCount = 0
 
     for _, sourceObject in ipairs(source.Gameplay) do
         local success, objectData, reason = pcall(makeBlock, sourceObject)
         if success and objectData then
             blocks[#blocks + 1] = objectData
+
+            if tonumber(sourceObject.id) == TELEPORT_ENTRY_ID then
+                local made, exitData = pcall(makeTeleportExit, sourceObject)
+                if made and exitData then
+                    pairCount += 1
+                    objectData.pairGroup = pairCount
+                    exitData.pairGroup = pairCount
+                    blocks[#blocks + 1] = exitData
+                else
+                    warn("[LevelLoader] Не удалось создать выход портала: " .. tostring(exitData))
+                end
+            end
         else
             skipped += 1
             local message = tostring(success and reason or objectData)
