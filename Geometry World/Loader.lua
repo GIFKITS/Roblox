@@ -8,30 +8,34 @@ local Director = Nodekit.Director
 
 local Loader = {}
 
+-- Настройки. Если блоки появляются, но слишком далеко/близко - меняй PositionScale
+-- (в GD 1 блок = 30 единиц; если в игре 1 блок = 1 стад, поставь 1/30).
+Loader.Config = {
+    PositionScale = 1,
+    PositionOffsetX = 0,
+    PositionOffsetY = 0,
+    Debug = true,
+}
+
 local GAME_MODE_MAP = {
-    [0] = 1, -- Cube
-    [1] = 2, -- Ship
-    [2] = 3, -- Ball
-    [3] = 4, -- UFO
-    [4] = 5, -- Wave
-    [5] = 6, -- Robot
-    [6] = 7, -- Spider
-    [7] = 8, -- Swing
+    [0] = 1, [1] = 2, [2] = 3, [3] = 4, [4] = 5, [5] = 6, [6] = 7, [7] = 8,
 }
 
 local Z_LAYER_MAP = {
-    [0] = "B4",
-    [1] = "B3",
-    [2] = "B2",
-    [3] = "B1",
-    [4] = "T1",
-    [5] = "T2",
-    [6] = "T3",
-    [7] = "T4",
+    [0] = "B4", [1] = "B3", [2] = "B2", [3] = "B1",
+    [4] = "T1", [5] = "T2", [6] = "T3", [7] = "T4",
 }
 
--- CreatorScene stores the live Editor instance in _editorInstance.
--- During the loading transition, DWLoadingScene stores CreatorScene in _scene.
+local function log(...)
+    if Loader.Config.Debug then
+        local parts = {}
+        for i = 1, select("#", ...) do
+            parts[i] = tostring((select(i, ...)))
+        end
+        warn("[LevelLoader] " .. table.concat(parts, " "))
+    end
+end
+
 local function getEditorInstance()
     local success, scene = pcall(function()
         return Director:getInstance():getRunningScene()
@@ -104,6 +108,16 @@ local function readSetting(info, headerKey, settingKey)
     return nil
 end
 
+local function countObjects(level)
+    local n = 0
+    if type(level.GameObjects) == "table" then
+        for _ in pairs(level.GameObjects) do
+            n += 1
+        end
+    end
+    return n
+end
+
 local function parseHSV(value)
     if type(value) ~= "string" then
         return nil
@@ -123,6 +137,9 @@ end
 
 local function applyLevelSettings(level, info)
     local settings = level.levelSettings
+    if type(settings) ~= "table" then
+        return
+    end
 
     local gameMode = number(readSetting(info, "kA2", "gamemode"), nil)
     if gameMode ~= nil then
@@ -199,10 +216,21 @@ local function applyLevelSettings(level, info)
     end
 end
 
+-- ВАЖНО: раньше тут делалось levelSettings.colorChannels = {} - это стирало
+-- все дефолтные каналы, и если setColorChannelData не срабатывал, фон оставался
+-- белым. Теперь дефолтные каналы НЕ удаляются, а перезаписываются поверх.
 local function applyColors(level, info)
     local levelSettings = level.levelSettings
-    levelSettings.colorChannels = {}
-    level:resetDefaultColorChannels()
+
+    if type(levelSettings) ~= "table" then
+        return
+    end
+
+    if type(levelSettings.colorChannels) ~= "table" then
+        levelSettings.colorChannels = {}
+    end
+
+    local applied, failed = 0, 0
 
     for _, colorEntry in ipairs(info.colors or {}) do
         local properties = colorEntry.properties or {}
@@ -236,22 +264,37 @@ local function applyColors(level, info)
                 channelData.useAdditiveBrightness = enabled(hsv[5])
             end
 
-            -- The game's method accepts a channel ID, property name, and value.
-            for property, value in pairs(channelData) do
-                local success, errorMessage = pcall(
-                    level.setColorChannelData,
-                    level,
-                    colorId,
-                    property,
-                    value
-                )
-                if not success then
-                    warn("[LevelLoader] Could not set color channel property "
-                        .. tostring(property) .. ": " .. tostring(errorMessage))
+            local viaMethod = false
+            if type(level.setColorChannelData) == "function" then
+                viaMethod = true
+                for property, value in pairs(channelData) do
+                    local ok, err = pcall(level.setColorChannelData, level, colorId, property, value)
+                    if not ok then
+                        viaMethod = false
+                        log("setColorChannelData failed for", colorId, property, err)
+                        break
+                    end
                 end
+            end
+
+            -- Запасной путь: пишем напрямую в таблицу каналов.
+            if not viaMethod then
+                local channel = levelSettings.colorChannels[colorId]
+                if type(channel) ~= "table" then
+                    channel = {}
+                    levelSettings.colorChannels[colorId] = channel
+                end
+                for property, value in pairs(channelData) do
+                    channel[property] = value
+                end
+                failed += 1
+            else
+                applied += 1
             end
         end
     end
+
+    log("Colors: via method =", applied, "| via fallback =", failed)
 end
 
 local function applyGroups(objectData, properties)
@@ -380,9 +423,10 @@ local function makeBlock(sourceObject)
         return nil, "Block.new failed for toolbox id " .. tostring(toolboxId)
     end
 
+    local cfg = Loader.Config
     objectData.position = Vector3.new(
-        number(sourceObject.x, 0),
-        number(sourceObject.y, 0),
+        number(sourceObject.x, 0) * cfg.PositionScale + cfg.PositionOffsetX,
+        number(sourceObject.y, 0) * cfg.PositionScale + cfg.PositionOffsetY,
         0
     )
 
@@ -433,14 +477,24 @@ local function makeBlock(sourceObject)
         objectData.zorder = zorder
     end
 
-    applyGroups(objectData, properties)
-    applyTriggerProperties(objectData, properties)
-
-    if getProperty(properties, 96) ~= nil then
-        objectData.__extraData.NoGlow = enabled(getProperty(properties, 96))
+    -- Эти шаги не должны ронять весь блок: оборачиваем в pcall.
+    local gOk, gErr = pcall(applyGroups, objectData, properties)
+    if not gOk then
+        log("applyGroups failed for id", toolboxId, gErr)
     end
-    if getProperty(properties, 103) ~= nil then
-        objectData.__extraData.HighDetail = enabled(getProperty(properties, 103))
+
+    local tOk, tErr = pcall(applyTriggerProperties, objectData, properties)
+    if not tOk then
+        log("applyTriggerProperties failed for id", toolboxId, tErr)
+    end
+
+    if type(objectData.__extraData) == "table" then
+        if getProperty(properties, 96) ~= nil then
+            objectData.__extraData.NoGlow = enabled(getProperty(properties, 96))
+        end
+        if getProperty(properties, 103) ~= nil then
+            objectData.__extraData.HighDetail = enabled(getProperty(properties, 103))
+        end
     end
 
     return objectData
@@ -499,6 +553,7 @@ function Loader.Load(source)
         return false, "buildFromObjectData is unavailable on this level"
     end
 
+    -- 1) Сначала конвертируем ВСЕ объекты, ничего не трогая в уровне.
     local blocks = {}
     local skipped = 0
 
@@ -507,36 +562,68 @@ function Loader.Load(source)
         if success and objectData then
             blocks[#blocks + 1] = objectData
         else
-            skipped = skipped + 1
-            warn("[LevelLoader] Skipped object #" .. tostring(index) .. ": " .. tostring(success and reason or objectData))
+            skipped += 1
+            warn("[LevelLoader] Skipped object #" .. tostring(index)
+                .. " (id " .. tostring(sourceObject.id) .. "): "
+                .. tostring(success and reason or objectData))
         end
     end
+
+    log("Converted", #blocks, "of", #source.Gameplay, "objects")
 
     if #source.Gameplay > 0 and #blocks == 0 then
         return false, "No objects could be converted. Check that the exported IDs match this game's Toolbox IDs."
     end
 
-    -- Convert all objects before clearing the current level.
-    local success, errorMessage = pcall(function()
-        clearEditorLevel(editor)
-        applyLevelSettings(level, source.Info)
-        applyColors(level, source.Info)
+    -- 2) Очищаем и строим. Каждый шаг отдельно, чтобы видеть, где именно падает.
+    local function step(name, fn)
+        local ok, err = pcall(fn)
+        if not ok then
+            warn("[LevelLoader] Step '" .. name .. "' failed: " .. tostring(err))
+            return false, name .. ": " .. tostring(err)
+        end
+        log("Step ok:", name)
+        return true
+    end
+
+    local ok, err
+
+    ok, err = step("clear", function() clearEditorLevel(editor) end)
+    if not ok then return false, err end
+
+    ok, err = step("settings", function() applyLevelSettings(level, source.Info) end)
+    if not ok then return false, err end
+
+    ok, err = step("colors", function() applyColors(level, source.Info) end)
+    if not ok then return false, err end
+
+    ok, err = step("build", function()
         level:buildFromObjectData(blocks)
-        level:reloadLinker()
-        level:applyLevelSettings()
-
-        editor.currentEditorLayer = 0
-        editor.currentRotationOffset = 0
     end)
+    if not ok then return false, err end
 
-    if not success then
-        warn("[LevelLoader] Load failed: " .. tostring(errorMessage))
-        return false, errorMessage
+    ok, err = step("linker", function() level:reloadLinker() end)
+    if not ok then return false, err end
+
+    -- applyLevelSettings вызываем в самом конце, когда настройки и цвета уже записаны.
+    ok, err = step("applyLevelSettings", function() level:applyLevelSettings() end)
+    if not ok then return false, err end
+
+    editor.currentEditorLayer = 0
+    editor.currentRotationOffset = 0
+
+    -- 3) Проверка: реально ли объекты появились в уровне.
+    local actual = countObjects(level)
+    log("Objects in level after build:", actual)
+
+    if #blocks > 0 and actual == 0 then
+        return false, "buildFromObjectData ran, but the level has 0 objects. "
+            .. "It probably expects a different data format - send me Level's buildFromObjectData."
     end
 
     return true, {
         name = source.Info.name or "Unnamed",
-        loaded = #blocks,
+        loaded = actual,
         skipped = skipped,
     }
 end
