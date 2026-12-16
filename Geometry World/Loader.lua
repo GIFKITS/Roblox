@@ -93,6 +93,17 @@ local function decodeBase64(text)
     return table.concat(out)
 end
 
+-- Отдаёт кадр игре, если работаем дольше FRAME_BUDGET секунд подряд
+local FRAME_BUDGET = 1 / 120
+local lastYield = os.clock()
+
+local function breathe()
+    if os.clock() - lastYield >= FRAME_BUDGET then
+        task.wait()
+        lastYield = os.clock()
+    end
+end
+
 local function getEditorInstance()
     local success, scene = pcall(function()
         return Director:getInstance():getRunningScene()
@@ -459,6 +470,7 @@ local function clearLevel(editor)
     end
     for _, part in ipairs(parts) do
         level:removeObject(part)
+        breathe()
     end
 
     -- Старые команды Undo ссылаются на удалённые блоки
@@ -472,7 +484,15 @@ end
 
 local function build(editor, objects)
     local level = editor.level
-    level:buildFromObjectData(objects)
+    -- Если задан _loadProgress, сама игра делает task.wait() во время постройки,
+    -- и блоки появляются постепенно
+    level._loadProgress = function() end
+    level._loadYieldClock = os.clock()
+    local success, errorMessage = pcall(level.buildFromObjectData, level, objects)
+    level._loadProgress = nil
+    if not success then
+        error(errorMessage, 0)
+    end
     level:reloadLinker()
 
     -- Без этого блоки нельзя выделить в редакторе (так делает CreatorScene)
@@ -504,6 +524,7 @@ function Loader.LoadInto(editor, source)
             local message = tostring(success and reason or objectData)
             missing[message] = (missing[message] or 0) + 1
         end
+        breathe()
     end
 
     for message, count in pairs(missing) do
@@ -565,7 +586,29 @@ function Loader.Load(source)
         return false, "The active scene is not an editable level"
     end
 
-    return Loader.LoadInto(editor, source)
+    -- Игра подгружает часть модулей (частицы, иконки) прямо во время постройки.
+    -- Из потока executor такой require падает, поэтому на время загрузки
+    -- ставим identity обычного игрового скрипта (2) и потом возвращаем.
+    local setIdentity = setthreadidentity or setidentity or set_thread_identity
+    local getIdentity = getthreadidentity or getidentity or get_thread_identity
+    local oldIdentity = getIdentity and getIdentity() or 8
+
+    if setIdentity then
+        setIdentity(2)
+    else
+        warn("[LevelLoader] Executor не поддерживает setthreadidentity, сложные уровни могут не загрузиться")
+    end
+
+    local success, loaded, result = pcall(Loader.LoadInto, editor, source)
+
+    if setIdentity then
+        setIdentity(oldIdentity)
+    end
+
+    if not success then
+        return false, loaded
+    end
+    return loaded, result
 end
 
 return Loader
