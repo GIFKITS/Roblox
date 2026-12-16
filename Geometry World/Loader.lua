@@ -4,617 +4,443 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Block = require(Shared.Classes.Level.Block)
 local ZOrderFinder = require(Shared.Classes.Level.ZOrderFinder)
 local Toolbox = require(Shared.Toolbox)
-local Utility = require(Shared.Utility)
+local GDObjectIds = require(Shared.Info.GDObjectIds)
 local Nodekit = require(ReplicatedStorage.Packages.Nodekit)
 local Director = Nodekit.Director
 
 local Loader = {}
 
-Loader.Config = {
-    -- В игре 1 блок = 1 единица, в GD 1 блок = 30 единиц.
-    PositionScale = 1 / 30,
-    -- Смещение в единицах игры (после деления на 30). Подбирается по DumpObjects().
-    PositionOffsetX = -0.5,
-    PositionOffsetY = -0.5,
-    Debug = true,
+-- GD: 30 единиц = 1 блок, центр первой клетки (15, 15). В игре это (0, 0).
+local GD_UNIT = 30
+local GD_ORIGIN = 15
 
-    -- Свои соответствия: [GD id] = Toolbox id (число) или имя объекта из Toolbox (строка).
-    -- Пример: IdMap = { [39] = "RegularSpike02", [103] = 52 }
-    IdMap = {},
+-- Цветовые каналы GD -> каналы игры (-3 = BG, -4 = G, 1000 = WHITE и т.д.)
+local CHANNEL_MAP = {
+    [1000] = -3, [1001] = -4, [1002] = -6, [1003] = -8, [1004] = -7,
+    [1005] = -1, [1006] = -2, [1007] = -11, [1009] = -5, [1010] = 1001,
+    [1011] = 1000, [1012] = -12, [1013] = -9, [1014] = -10,
 }
-
--- GD id -> имя объекта в Toolbox игры (только те, в которых я уверен).
-local GD_TO_TOOLBOX_NAME = {
-    [1] = "RegularBlock01",
-    [8] = "RegularSpike01",
-    [31] = "StartPos",
-    [35] = "PadYellow",
-    [140] = "PadPink",
-    [67] = "PadGravity",
-    [1332] = "PadRed",
-    [36] = "OrbYellow",
-    [141] = "OrbPink",
-    [84] = "OrbGravity",
-    [1333] = "OrbRed",
-    [1022] = "OrbGravityGreen",
-    [1330] = "OrbBlack",
-    [10] = "PortalNormalGravity",
-    [11] = "PortalReverseGravity",
-    [12] = "PortalGamemodeCube",
-    [13] = "PortalGamemodeShip",
-    [47] = "PortalGamemodeBall",
-    [111] = "PortalGamemodeBird",
-    [660] = "PortalGamemodeDart",
-    [745] = "PortalGamemodeRobot",
-    [1331] = "PortalGamemodeSpider",
-    [1933] = "PortalGamemodeSwing",
-    [99] = "PortalNormal",
-    [101] = "PortalMini",
-    [286] = "PortalDualA",
-    [287] = "PortalDualB",
-    [200] = "PortalBoostSlow",
-    [201] = "PortalBoostNormal",
-    [202] = "PortalBoostFast",
-    [203] = "PortalBoostFaster",
-    [1334] = "PortalBoostFastest",
-    [899] = "ColorTrigger",
-    [1006] = "PulseTrigger",
-    [901] = "MoveTrigger",
-    [1049] = "ToggleTrigger",
-    [1268] = "SpawnTrigger",
-    [1346] = "RotateTrigger",
-    [1347] = "FollowTrigger",
-    [1007] = "AlphaTrigger",
-    [1616] = "StopTrigger",
-    [1595] = "TouchTrigger",
-    [1329] = "SecretCoin",
-}
-
--- GD специальные цветовые каналы -> имена каналов игры (как в Level.create).
-local SPECIAL_CHANNELS = {
-    [1000] = "BG",
-    [1001] = "G",
-    [1002] = "L",
-    [1003] = "3DL",
-    [1004] = "OBJ",
-    [1005] = "P1",
-    [1006] = "P2",
-    [1007] = "LBG",
-    [1009] = "G2",
-    [1010] = "BLACK",
-    [1011] = "WHITE",
-    [1012] = "LIGHTER",
-    [1013] = "MG",
-    [1014] = "MG2",
-}
-
-local GAME_MODE_MAP = {
-    [0] = 1, [1] = 2, [2] = 3, [3] = 4, [4] = 5, [5] = 6, [6] = 7, [7] = 8,
-}
+-- Эти каналы игра считает сама
+local FIXED_CHANNELS = { [-1] = true, [-2] = true, [-11] = true, [-12] = true, [1000] = true, [1001] = true }
+-- Старое свойство цвета 19 (уровни до 2.0)
+local LEGACY_COLORS = { [1] = -1, [2] = -2, [3] = 1, [4] = 2, [5] = -11, [6] = 3, [7] = 4, [8] = -8 }
 
 local Z_LAYER_MAP = {
-    [0] = "B4", [1] = "B3", [2] = "B2", [3] = "B1",
-    [4] = "T1", [5] = "T2", [6] = "T3", [7] = "T4",
+    [-5] = "B5", [-3] = "B4", [-1] = "B3", [1] = "B2", [3] = "B1",
+    [5] = "T1", [7] = "T2", [9] = "T3", [11] = "T4",
+}
+local SPEED_MAP = { [0] = 2, [1] = 1, [2] = 3, [3] = 4, [4] = 5 }
+-- Старые цветовые триггеры GD, у которых канал задан самим ID объекта
+local COLOR_TRIGGER_CHANNEL = {
+    [29] = -3, [30] = -4, [105] = -7, [221] = 1, [717] = 2,
+    [718] = 3, [743] = 4, [744] = -8, [900] = -5, [915] = -6,
 }
 
-local function log(...)
-    if Loader.Config.Debug then
-        local parts = {}
-        for i = 1, select("#", ...) do
-            parts[i] = tostring((select(i, ...)))
-        end
-        warn("[LevelLoader] " .. table.concat(parts, " "))
-    end
-end
-
-local function getEditorInstance()
-    local success, scene = pcall(function()
-        return Director:getInstance():getRunningScene()
-    end)
-
-    if not success or not scene then
-        return nil
-    end
-
-    local visited = {}
-
-    while scene and not visited[scene] do
-        visited[scene] = true
-
-        local editor = scene._editorInstance
-        if editor and editor.level then
-            return editor
-        end
-
-        scene = scene._scene
-    end
-
-    return nil
-end
-
 local function number(value, fallback)
-    local result = tonumber(value)
-    if result == nil then
-        return fallback
-    end
-    return result
+    return tonumber(value) or fallback
 end
 
 local function enabled(value)
     return value == true or value == 1 or value == "1"
 end
 
-local function getProperty(properties, id)
-    if type(properties) ~= "table" then
-        return nil
-    end
-
+local function prop(properties, id)
     local value = properties[id]
     if value == nil then
         value = properties[tostring(id)]
     end
-
     return value
 end
 
-local function getHeader(info, key)
-    local header = info.raw_header
-    if type(header) == "table" then
-        return header[key]
-    end
-    return nil
-end
-
-local function readSetting(info, headerKey, settingKey)
-    local value = getHeader(info, headerKey)
-    if value ~= nil then
-        return value
-    end
-
-    local settings = info.settings
-    if type(settings) == "table" then
-        return settings[settingKey]
-    end
-
-    return nil
-end
-
-local function countObjects(level)
-    local n = 0
-    if type(level.GameObjects) == "table" then
-        for _ in pairs(level.GameObjects) do
-            n += 1
-        end
-    end
-    return n
-end
-
--- GD id канала -> ключ канала в игре.
-local function channelKey(gdId)
-    gdId = tonumber(gdId)
-    if gdId == nil then
+local function mapChannel(id)
+    id = tonumber(id)
+    if not id or id <= 0 then
         return nil
     end
-    return SPECIAL_CHANNELS[gdId] or gdId
+    return CHANNEL_MAP[id] or (id < 1000 and id) or nil
 end
 
--- GD id объекта -> Toolbox id игры.
-local function resolveToolboxId(gdId)
-    local custom = Loader.Config.IdMap[gdId]
-    if custom ~= nil then
-        if type(custom) == "string" then
-            return Toolbox.nameIndexed[custom]
-        end
-        return custom
-    end
-
-    local name = GD_TO_TOOLBOX_NAME[gdId]
-    if name then
-        return Toolbox.nameIndexed[name]
-    end
-
-    return nil
-end
-
+-- "h a s a v a sChecked a vChecked"
 local function parseHSV(value)
     if type(value) ~= "string" then
         return nil
     end
-
-    local result = {}
-    for part in string.gmatch(value, "[^a]+") do
-        result[#result + 1] = tonumber(part)
+    local parts = string.split(value, "a")
+    if #parts < 3 then
+        return nil
     end
+    return {
+        hue = number(parts[1], 0),
+        saturation = number(parts[2], 1),
+        brightness = number(parts[3], 1),
+        addS = enabled(parts[4]),
+        addB = enabled(parts[5]),
+    }
+end
 
-    if #result < 3 then
+local function decodeBase64(text)
+    local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local out, acc, bits = {}, 0, 0
+    for char in string.gmatch((text:gsub("-", "+"):gsub("_", "/")), "[%w%+/]") do
+        acc = acc * 64 + string.find(alphabet, char, 1, true) - 1
+        bits += 6
+        if bits >= 8 then
+            bits -= 8
+            out[#out + 1] = string.char(math.floor(acc / 2 ^ bits))
+            acc %= 2 ^ bits
+        end
+    end
+    return table.concat(out)
+end
+
+local function getEditorInstance()
+    local success, scene = pcall(function()
+        return Director:getInstance():getRunningScene()
+    end)
+    if not success then
         return nil
     end
 
-    return result
+    local visited = {}
+    while scene and not visited[scene] do
+        visited[scene] = true
+        local editor = scene._editorInstance
+        if editor and editor.level then
+            return editor
+        end
+        scene = scene._scene
+    end
+    return nil
 end
 
 local function applyLevelSettings(level, info)
+    local header = type(info.raw_header) == "table" and info.raw_header or {}
+    local fallback = type(info.settings) == "table" and info.settings or {}
     local settings = level.levelSettings
-    if type(settings) ~= "table" then
-        return
+
+    local function read(headerKey, settingKey)
+        local value = header[headerKey]
+        if value == nil and settingKey then
+            value = fallback[settingKey]
+        end
+        return value
     end
 
-    local gameMode = number(readSetting(info, "kA2", "gamemode"), nil)
-    if gameMode ~= nil then
-        settings.gamemode = GAME_MODE_MAP[gameMode] or settings.gamemode
+    local function set(key, value)
+        if value ~= nil then
+            settings[key] = value
+        end
     end
 
-    local speed = number(readSetting(info, "kA4", "speed"), nil)
-    if speed ~= nil then
-        local speedMap = { [0] = 2, [1] = 1, [2] = 3, [3] = 4, [4] = 5 }
-        settings.gameplaySpeed = speedMap[speed] or settings.gameplaySpeed
+    local function index(headerKey, settingKey, count)
+        local value = tonumber(read(headerKey, settingKey))
+        return value and math.clamp(value, 1, count) or nil
     end
 
-    local backgroundId = number(readSetting(info, "kA6", "background_id"), nil)
-    if backgroundId ~= nil then
-        settings.bgId = math.max(1, backgroundId + 1)
+    local function flag(headerKey, settingKey)
+        local value = read(headerKey, settingKey)
+        if value == nil then
+            return nil
+        end
+        return enabled(value)
     end
 
-    local groundId = number(readSetting(info, "kA7", "ground_id"), nil)
-    if groundId ~= nil then
-        settings.gId = math.max(1, groundId + 1)
-    end
+    local gameMode = tonumber(read("kA2", "gamemode"))
+    set("gamemode", gameMode and math.clamp(gameMode + 1, 1, 8))
+    set("gameplaySpeed", SPEED_MAP[tonumber(read("kA4", "speed"))])
+    set("bgId", index("kA6", "background_id", 59))
+    set("gId", index("kA7", "ground_id", 22))
+    set("lId", index("kA17", "ground_line_type", 3))
 
-    local groundLine = number(readSetting(info, "kA17", "ground_line_type"), nil)
-    if groundLine ~= nil then
-        settings.lId = math.max(1, groundLine + 1)
-    end
+    local font = tonumber(read("kA18", "font"))
+    set("fontId", font and math.clamp(font + 1, 1, 62))
+    local middleGround = tonumber(read("kA25"))
+    set("mgId", middleGround and math.clamp(middleGround, 0, 3))
 
-    local fontId = number(readSetting(info, "kA18", "font"), nil)
-    if fontId ~= nil then
-        settings.fontId = math.max(1, fontId + 1)
-    end
-
-    local mini = readSetting(info, "kA3", "mini")
-    if mini ~= nil then
-        settings.startMini = enabled(mini)
-    end
-
-    local dual = readSetting(info, "kA8", "dual")
-    if dual ~= nil then
-        settings.dualMode = enabled(dual)
-    end
-
-    local twoPlayer = readSetting(info, "kA10", "two_player")
-    if twoPlayer ~= nil then
-        settings.twoPlayer = enabled(twoPlayer)
-    end
-
-    local flipGravity = getHeader(info, "kA11")
-    if flipGravity ~= nil then
-        settings.flipGravity = enabled(flipGravity)
-    end
-
-    local platformer = getHeader(info, "kA22")
-    if platformer == nil and type(info.settings) == "table" then
-        platformer = info.settings.platformer
-    end
+    set("startMini", flag("kA3", "mini"))
+    set("dualMode", flag("kA8", "dual"))
+    set("twoPlayer", flag("kA10", "two_player"))
+    set("flipGravity", flag("kA11"))
+    set("mirrorMode", flag("kA28"))
+    local platformer = flag("kA22", "platformer")
     if platformer ~= nil then
-        settings.playMode = enabled(platformer) and 1 or 0
+        settings.playMode = platformer and 1 or 0
     end
-
-    local songOffset = getHeader(info, "kA13")
-    if songOffset ~= nil then
-        settings.songOffset = number(songOffset, settings.songOffset)
-    end
-
-    local fadeIn = getHeader(info, "kA15")
-    if fadeIn ~= nil then
-        settings.songFadeIn = enabled(fadeIn)
-    end
-
-    local fadeOut = getHeader(info, "kA16")
-    if fadeOut ~= nil then
-        settings.songFadeOut = enabled(fadeOut)
-    end
+    set("songOffset", tonumber(read("kA13")))
+    set("songFadeIn", flag("kA15"))
+    set("songFadeOut", flag("kA16"))
 end
 
-local function dumpChannels(level, title)
-    if not Loader.Config.Debug then
-        return
-    end
-    local channels = level.levelSettings and level.levelSettings.colorChannels
-    if type(channels) ~= "table" then
-        log(title, "colorChannels missing")
-        return
-    end
-    for key, channel in pairs(channels) do
-        local color = type(channel) == "table" and channel.color
-        log(title, "channel", tostring(key), "color =", tostring(color),
-            "opacity =", tostring(type(channel) == "table" and channel.opacity))
-    end
-end
-
--- Каналы пишутся по именам игры (BG, G, OBJ...), а не по номерам GD.
 local function applyColors(level, info)
-    local levelSettings = level.levelSettings
-    if type(levelSettings) ~= "table" then
-        return
-    end
+    -- Сначала те же значения по умолчанию, что и при создании уровня в игре
+    level.levelSettings.colorChannels = {}
+    local blue = Color3.fromRGB(40, 125, 255)
+    local darkBlue = Color3.fromRGB(0, 102, 255)
+    level:setColorChannelData("BG", "color", blue)
+    level:setColorChannelData("G", "color", darkBlue)
+    level:setColorChannelData("G2", "color", darkBlue)
+    level:setColorChannelData("MG", "color", blue)
+    level:setColorChannelData("MG2", "color", blue)
+    level:setColorChannelData("L", "blending", true)
+    level:setColorChannelData("OBJ", "color", Color3.new(1, 1, 1))
+    level:setColorChannelData("3DL", "color", Color3.new(1, 1, 1))
+    level:resetDefaultColorChannels()
 
-    if type(levelSettings.colorChannels) ~= "table" then
-        levelSettings.colorChannels = {}
-    end
+    for _, entry in ipairs(info.colors or {}) do
+        local p = entry.properties or {}
+        local channel = mapChannel(entry.id or prop(p, 6))
 
-    local applied = 0
-
-    for _, colorEntry in ipairs(info.colors or {}) do
-        local properties = colorEntry.properties or {}
-        local gdId = number(colorEntry.id or getProperty(properties, 6), nil)
-        local key = channelKey(gdId)
-
-        if key ~= nil then
-            local playerColor = number(getProperty(properties, 4), -1)
-            local copiedColorId = number(getProperty(properties, 9), 0)
-            local hsv = parseHSV(getProperty(properties, 10))
-
-            local red = math.clamp(number(getProperty(properties, 1), 255), 0, 255)
-            local green = math.clamp(number(getProperty(properties, 2), 255), 0, 255)
-            local blue = math.clamp(number(getProperty(properties, 3), 255), 0, 255)
-
-            local channelData = {
-                color = Color3.fromRGB(red, green, blue),
-                opacity = math.clamp(number(getProperty(properties, 7), 1), 0, 1),
-                blending = enabled(getProperty(properties, 5)),
+        if channel and not FIXED_CHANNELS[channel] then
+            local playerColor = number(prop(p, 4), -1)
+            local copied = mapChannel(prop(p, 9))
+            local data = {
+                color = Color3.fromRGB(
+                    math.clamp(number(prop(p, 1), 255), 0, 255),
+                    math.clamp(number(prop(p, 2), 255), 0, 255),
+                    math.clamp(number(prop(p, 3), 255), 0, 255)
+                ),
+                opacity = math.clamp(number(prop(p, 7), 1), 0, 1),
+                blending = enabled(prop(p, 5)),
                 pCol1 = playerColor == 1,
                 pCol2 = playerColor == 2,
+                copyColor = copied ~= nil,
+                copiedChannelId = copied or 0,
+                copyOpacity = enabled(prop(p, 17)),
             }
 
-            if copiedColorId > 0 then
-                channelData.copyColor = true
-                channelData.copiedChannelId = channelKey(copiedColorId)
-                channelData.copyOpacity = enabled(getProperty(properties, 17))
-            end
-
+            local hsv = parseHSV(prop(p, 10))
             if hsv then
-                channelData.hue = hsv[1]
-                channelData.saturation = hsv[2]
-                channelData.brightness = hsv[3]
-                channelData.useAdditiveSaturation = enabled(hsv[4])
-                channelData.useAdditiveBrightness = enabled(hsv[5])
+                data.hue = hsv.hue
+                data.saturation = hsv.saturation
+                data.brightness = hsv.brightness
+                data.useAdditiveSaturation = hsv.addS
+                data.useAdditiveBrightness = hsv.addB
             end
 
-            -- Базовые каналы, которые в игре не должны быть привязаны к игроку.
-            for property, value in pairs(channelData) do
-                local ok, err = pcall(level.setColorChannelData, level, key, property, value)
-                if not ok then
-                    warn("[LevelLoader] setColorChannelData(" .. tostring(key) .. ", "
-                        .. tostring(property) .. "): " .. tostring(err))
-                end
-            end
-
-            applied += 1
+            level:setColorChannelData(channel, data)
         end
     end
-
-    log("Colors applied:", applied)
 end
 
-local function applyGroups(objectData, properties)
-    local groups = getProperty(properties, 57)
-    local singleGroup = number(getProperty(properties, 33), nil)
-
+local function applyGroups(objectData, p)
+    local groups = prop(p, 57)
     if type(groups) == "string" then
-        local parsed = {}
-        for value in string.gmatch(groups, "[^%.]+") do
-            local groupId = tonumber(value)
-            if groupId then
-                parsed[#parsed + 1] = groupId
-            end
-        end
-        groups = parsed
+        groups = string.split(groups, ".")
+    elseif type(groups) ~= "table" then
+        groups = {}
     end
 
-    if type(groups) == "table" then
-        for _, groupId in ipairs(groups) do
-            groupId = tonumber(groupId)
-            if groupId then
-                objectData:AddGroup(groupId)
-            end
-        end
+    local list = {}
+    for _, value in ipairs(groups) do
+        list[#list + 1] = tonumber(value)
+    end
+    local single = tonumber(prop(p, 33))
+    if single and single > 0 then
+        list[#list + 1] = single
     end
 
-    if singleGroup and singleGroup > 0 then
-        objectData:AddGroup(singleGroup)
-    end
-
-    if enabled(getProperty(properties, 34)) then
-        if type(groups) == "table" then
-            for _, groupId in ipairs(groups) do
-                groupId = tonumber(groupId)
-                if groupId then
-                    objectData:SetGroupParent(groupId)
-                end
-            end
-        elseif singleGroup then
-            objectData:SetGroupParent(singleGroup)
+    for _, id in ipairs(list) do
+        objectData:AddGroup(id)
+        if enabled(prop(p, 34)) then
+            objectData:SetGroupParent(id)
         end
     end
 end
 
-local function setExistingValue(target, names, value)
-    if type(target) ~= "table" or value == nil then
+local function applyTriggerProperties(objectData, gdId, p)
+    local data = objectData.triggerData
+    if type(data) ~= "table" or next(data) == nil then
         return
     end
 
-    for _, name in ipairs(names) do
-        local current = target[name]
-        if current ~= nil then
-            if typeof(current) == "boolean" then
-                target[name] = enabled(value)
-            elseif type(current) == "number" then
-                target[name] = number(value, current)
-            else
-                target[name] = value
-            end
+    -- Меняем только поля, которые есть у этого триггера
+    local function set(key, value)
+        if value == nil or data[key] == nil then
             return
         end
-    end
-end
-
-local function applyTriggerProperties(objectData, properties)
-    local triggerData = objectData.triggerData
-    if type(triggerData) ~= "table" then
-        return
-    end
-
-    local mappings = {
-        [10] = { "duration" },
-        [11] = { "touch" },
-        [14] = { "tintGround" },
-        [15] = { "pCol1", "playerColor1" },
-        [16] = { "pCol2", "playerColor2" },
-        [17] = { "blending" },
-        [28] = { "offsetX", "xOffset" },
-        [29] = { "offsetY", "yOffset" },
-        [30] = { "easing" },
-        [45] = { "fadeIn" },
-        [46] = { "hold" },
-        [47] = { "fadeOut" },
-        [48] = { "pulseMode" },
-        [51] = { "groupId", "targetGroupId" },
-        [56] = { "activateGroup" },
-        [62] = { "spawn" },
-        [63] = { "delay" },
-        [87] = { "multi" },
-    }
-
-    for propertyId, fieldNames in pairs(mappings) do
-        setExistingValue(triggerData, fieldNames, getProperty(properties, propertyId))
+        local kind = typeof(data[key])
+        if kind == "boolean" then
+            data[key] = enabled(value)
+        elseif kind == "number" then
+            data[key] = number(value, data[key])
+        elseif kind == typeof(value) then
+            data[key] = value
+        end
     end
 
-    -- Целевой цветовой канал триггера: переводим GD id в ключ канала игры.
-    local targetColor = number(getProperty(properties, 23), nil)
-    if targetColor then
-        setExistingValue(triggerData, { "targetColorId", "colorId" }, channelKey(targetColor))
+    set("touch", prop(p, 11))
+    set("spawn", prop(p, 62))
+    set("multi", prop(p, 87))
+
+    set("duration", prop(p, 10))
+    set("group_id", prop(p, 51))
+    set("groupId", prop(p, 51))
+    set("activate_group", prop(p, 56))
+    set("delay", prop(p, 63))
+    set("opacity", prop(p, 35))
+    set("blending", prop(p, 17))
+    set("pcol1", prop(p, 15))
+    set("pcol2", prop(p, 16))
+
+    local red, green, blue = prop(p, 7), prop(p, 8), prop(p, 9)
+    if red or green or blue then
+        set("color", Color3.fromRGB(number(red, 255), number(green, 255), number(blue, 255)))
     end
 
-    local copiedColor = number(getProperty(properties, 50), nil)
-    if copiedColor then
-        setExistingValue(triggerData, { "copiedChannelId" }, channelKey(copiedColor))
+    local hsv = parseHSV(prop(p, 49))
+    if hsv then
+        set("hue", hsv.hue)
+        set("saturation", hsv.saturation)
+        set("brightness", hsv.brightness)
+        set("useAdditiveSaturation", hsv.addS)
+        set("useAdditiveBrightness", hsv.addB)
     end
 
-    local red = getProperty(properties, 7)
-    local green = getProperty(properties, 8)
-    local blue = getProperty(properties, 9)
-    if red ~= nil or green ~= nil or blue ~= nil then
-        local triggerColor = Color3.fromRGB(
-            math.clamp(number(red, 255), 0, 255),
-            math.clamp(number(green, 255), 0, 255),
-            math.clamp(number(blue, 255), 0, 255)
-        )
-        setExistingValue(triggerData, { "color" }, triggerColor)
+    -- Color trigger
+    set("id", COLOR_TRIGGER_CHANNEL[gdId] or mapChannel(prop(p, 23)))
+    local copied = mapChannel(prop(p, 50))
+    if copied then
+        set("copy_color", true)
+        set("copy_channel_id", copied)
+        set("copiedChannelId", copied)
+        set("copy_opacity", prop(p, 60))
     end
+
+    -- Pulse trigger
+    set("fadeIn", prop(p, 45))
+    set("fadein", prop(p, 45))
+    set("hold", prop(p, 46))
+    set("fadeOut", prop(p, 47))
+    set("fadeout", prop(p, 47))
+    set("pulseMode", prop(p, 48))
+    set("targetType", prop(p, 52))
+    set("isExclusive", prop(p, 86))
+    if number(prop(p, 52), 0) == 0 then
+        set("channelId", mapChannel(prop(p, 51)))
+    end
+    set("layerTarget", enabled(prop(p, 65)) and 1 or enabled(prop(p, 66)) and 2 or nil)
+
+    -- Easing: в игре список начинается с 1 = None
+    local easing = tonumber(prop(p, 30))
+    set("easing", easing and easing + 1)
+    set("easing_rate", prop(p, 85))
+
+    -- Move: small_step даёт 1/30 блока, это и есть единицы GD
+    if data.moveX ~= nil then
+        set("small_step", true)
+        set("moveX", prop(p, 28))
+        set("moveY", prop(p, 29))
+        set("lockX_player", prop(p, 58))
+        set("lockY_player", prop(p, 59))
+        set("lockX_camera", prop(p, 141))
+        set("lockY_camera", prop(p, 142))
+        set("lockModX", prop(p, 143))
+        set("lockModY", prop(p, 144))
+        set("centerGroupId", prop(p, 395))
+        set("targetPosGroupId", prop(p, 71))
+        set("moveMode", enabled(prop(p, 100)) and 1 or nil)
+        set("targetAxis", prop(p, 101))
+    end
+
+    -- Rotate trigger
+    set("degrees", prop(p, 68))
+    set("x360", prop(p, 69))
+    set("lockObjectRotation", prop(p, 70))
+    set("center_id", prop(p, 71))
+
+    -- Start Pos
+    local gameMode = tonumber(prop(p, "kA2"))
+    set("gamemode", gameMode and gameMode + 1)
+    set("gameplay_speed", SPEED_MAP[tonumber(prop(p, "kA4"))])
+    set("is_mini", prop(p, "kA3"))
+    set("is_dual", prop(p, "kA8"))
+    set("flip_gravity", prop(p, "kA11"))
 end
 
 local function makeBlock(sourceObject)
-    local properties = sourceObject.properties or {}
-    local gdId = number(sourceObject.id, nil)
+    local p = sourceObject.properties or {}
+    local gdId = tonumber(sourceObject.id)
+    local name = gdId and (GDObjectIds.toDw[gdId] or GDObjectIds.probableToDw[gdId])
+    local toolboxId = name and Toolbox.nameIndexed[name]
 
-    if not gdId then
-        return nil, "object has no numeric id"
-    end
-
-    local toolboxId = resolveToolboxId(gdId)
     if not toolboxId then
-        return nil, "no Toolbox mapping for GD id " .. tostring(gdId)
-            .. " (add it to Loader.Config.IdMap)"
+        return nil, "нет такого объекта в игре (GD id " .. tostring(sourceObject.id) .. ")"
     end
 
     local prefab = Block:GetPhysicalBlockFromToolboxId(toolboxId)
-    if not prefab then
-        return nil, "unknown toolbox id " .. tostring(toolboxId) .. " for GD id " .. tostring(gdId)
-    end
-
-    local objectData = Block.new(toolboxId)
+    local objectData = prefab and Block.new(toolboxId)
     if not objectData then
-        return nil, "Block.new failed for toolbox id " .. tostring(toolboxId)
+        return nil, "нет префаба " .. name
     end
 
-    local cfg = Loader.Config
     objectData.position = Vector3.new(
-        number(sourceObject.x, 0) * cfg.PositionScale + cfg.PositionOffsetX,
-        number(sourceObject.y, 0) * cfg.PositionScale + cfg.PositionOffsetY,
+        (number(sourceObject.x, 0) - GD_ORIGIN) / GD_UNIT,
+        (number(sourceObject.y, 0) - GD_ORIGIN) / GD_UNIT,
         0
     )
-
-    -- GD вращает по часовой стрелке, Roblox/CFrame.Angles - против.
-    objectData.rotation = -number(sourceObject.rotation or getProperty(properties, 6), 0)
+    -- GD крутит по часовой стрелке, игра против
+    objectData.rotation = -number(sourceObject.rotation or prop(p, 6), 0) % 360
 
     local flipX = sourceObject.flipped_x
     if flipX == nil then
-        flipX = enabled(getProperty(properties, 4))
+        flipX = prop(p, 4)
     end
-
     local flipY = sourceObject.flipped_y
     if flipY == nil then
-        flipY = enabled(getProperty(properties, 5))
+        flipY = prop(p, 5)
     end
+    objectData.flipX = enabled(flipX) and -1 or 1
+    objectData.flipY = enabled(flipY) and -1 or 1
 
-    objectData.flipX = flipX and -1 or 1
-    objectData.flipY = flipY and -1 or 1
+    local scale = number(prop(p, 32), 1)
+    objectData.scaleX = number(prop(p, 128), scale)
+    objectData.scaleY = number(prop(p, 129), scale)
 
-    local scale = number(getProperty(properties, 32), 1)
-    objectData.scaleX = scale
-    objectData.scaleY = scale
-    objectData.opacity = math.clamp(number(getProperty(properties, 35), 1), 0, 1)
+    local legacy = LEGACY_COLORS[tonumber(prop(p, 19))]
+    objectData.basecolor_id = mapChannel(prop(p, 21)) or legacy or objectData.basecolor_id
+    objectData.detailcolor_id = mapChannel(prop(p, 22)) or objectData.detailcolor_id
 
-    -- Цвета объекта: оставляем дефолт из префаба, если в файле цвет не указан.
-    local mainColor = number(getProperty(properties, 21) or getProperty(properties, 19), nil)
-    local detailColor = number(getProperty(properties, 22), nil)
-    if mainColor then
-        objectData.basecolor_id = channelKey(mainColor)
+    local flags = 0
+    local base = enabled(prop(p, 41)) and parseHSV(prop(p, 43))
+    if base then
+        objectData.baseHue, objectData.baseSaturation, objectData.baseBrightness = base.hue, base.saturation, base.brightness
+        flags += (base.addS and 1 or 0) + (base.addB and 2 or 0)
     end
-    if detailColor then
-        objectData.detailcolor_id = channelKey(detailColor)
+    local detail = enabled(prop(p, 42)) and parseHSV(prop(p, 44))
+    if detail then
+        objectData.detailHue, objectData.detailSaturation, objectData.detailBrightness = detail.hue, detail.saturation, detail.brightness
+        flags += (detail.addS and 4 or 0) + (detail.addB and 8 or 0)
     end
+    objectData.hsvFlags = flags
 
-    objectData.editor_layer = number(getProperty(properties, 20), 0)
-    objectData.editor_layer2 = number(getProperty(properties, 61), 0)
-    objectData.linkGroup = number(getProperty(properties, 108), 0)
+    objectData.editor_layer = number(prop(p, 20), 0)
+    objectData.editor_layer2 = number(prop(p, 61), 0)
+    objectData.linkGroup = number(prop(p, 108), 0)
 
-    local defaultLayer = prefab:GetAttribute("DefaultZLayer") or "T1"
-    local defaultOrder = prefab:GetAttribute("DefaultZOrder") or 2
-    local gdLayer = number(getProperty(properties, 24), nil)
-    local gdOrder = number(getProperty(properties, 25), nil)
-    local layerName = Z_LAYER_MAP[gdLayer] or defaultLayer
-    local order = gdOrder or defaultOrder
+    local layer = Z_LAYER_MAP[tonumber(prop(p, 24))] or prefab:GetAttribute("DefaultZLayer") or "T1"
+    local order = tonumber(prop(p, 25)) or prefab:GetAttribute("DefaultZOrder") or 2
+    objectData.zorder = ZOrderFinder:findZOrder(layer, order)
 
-    local zOk, zorder = pcall(function()
-        return ZOrderFinder:findZOrder(layerName, order)
-    end)
-    if zOk and zorder ~= nil then
-        objectData.zorder = zorder
+    applyGroups(objectData, p)
+    applyTriggerProperties(objectData, gdId, p)
+
+    if prop(p, 31) and objectData:GetSpecialValue("text") ~= nil then
+        objectData:SetSpecialValue("text", decodeBase64(tostring(prop(p, 31))))
     end
-
-    local gOk, gErr = pcall(applyGroups, objectData, properties)
-    if not gOk then
-        log("applyGroups failed for GD id", gdId, gErr)
+    if enabled(prop(p, 96)) then
+        objectData:SetExtra("NoGlow")
     end
-
-    local tOk, tErr = pcall(applyTriggerProperties, objectData, properties)
-    if not tOk then
-        log("applyTriggerProperties failed for GD id", gdId, tErr)
+    if enabled(prop(p, 103)) then
+        objectData:SetExtra("HighDetail")
     end
-
-    if type(objectData.__extraData) == "table" then
-        if getProperty(properties, 96) ~= nil then
-            objectData.__extraData.NoGlow = enabled(getProperty(properties, 96))
-        end
-        if getProperty(properties, 103) ~= nil then
-            objectData.__extraData.HighDetail = enabled(getProperty(properties, 103))
-        end
+    if enabled(prop(p, 121)) then
+        objectData:SetExtra("NoTouch")
     end
 
     return objectData
 end
 
-local function clearEditorLevel(editor)
+local function clearLevel(editor)
     local level = editor.level
 
     if editor.selectedGameObjects then
@@ -627,200 +453,119 @@ local function clearEditorLevel(editor)
         editor.SelectionChanged:Fire()
     end
 
-    local oldObjects = {}
-    for physicalObject in pairs(level.GameObjects) do
-        oldObjects[#oldObjects + 1] = physicalObject
+    local parts = {}
+    for part in pairs(level.GameObjects) do
+        parts[#parts + 1] = part
+    end
+    for _, part in ipairs(parts) do
+        level:removeObject(part)
     end
 
-    for _, physicalObject in ipairs(oldObjects) do
-        level:removeObject(physicalObject)
+    -- Старые команды Undo ссылаются на удалённые блоки
+    local history = editor.historyManager
+    if history then
+        table.clear(history.undoStack)
+        table.clear(history.redoStack)
+        table.clear(history._links)
     end
-
-    level:reloadLinker()
 end
 
--- Резервная копия, чтобы откатить уровень, если импорт упадёт.
-local function makeBackup(level)
-    local backup = { blocks = {} }
-
-    local okSettings, settingsCopy = pcall(function()
-        return Utility:deepCopy(level.levelSettings)
-    end)
-    if okSettings then
-        backup.settings = settingsCopy
-    end
-
-    for _, data in pairs(level.GameObjects) do
-        local ok, copy = pcall(function()
-            return data:compactCopy()
-        end)
-        if ok and copy then
-            backup.blocks[#backup.blocks + 1] = copy
-        end
-    end
-
-    return backup
-end
-
-local function restoreBackup(editor, backup)
+local function build(editor, objects)
     local level = editor.level
-    local ok, err = pcall(function()
-        clearEditorLevel(editor)
-        if backup.settings then
-            for key, value in pairs(backup.settings) do
-                level.levelSettings[key] = value
-            end
-        end
-        if #backup.blocks > 0 then
-            level:buildFromObjectData(backup.blocks)
-        end
-        level:reloadLinker()
-        level:applyLevelSettings()
-    end)
+    level:buildFromObjectData(objects)
+    level:reloadLinker()
 
-    if ok then
-        warn("[LevelLoader] Original level restored after a failed import")
-    else
-        warn("[LevelLoader] Could not restore the original level: " .. tostring(err))
+    -- Без этого блоки нельзя выделить в редакторе (так делает CreatorScene)
+    for part, data in pairs(level.GameObjects) do
+        part.CollisionGroup = "EditorSelectable"
+        if data:HasTag("HasHitbox") and part:FindFirstChild("Hitbox") then
+            part.Hitbox.CollisionGroup = "EditorNonSelectable"
+        end
     end
+
+    level:applyLevelSettings()
 end
 
 function Loader.GetEditor()
     return getEditorInstance()
 end
 
--- Выводит toolbox_id и позицию всех объектов в редакторе.
--- Поставь вручную блок возле старта и вызови, чтобы подобрать PositionOffset.
-function Loader.DumpObjects()
-    local editor = getEditorInstance()
-    if not editor then
-        warn("[LevelLoader] Editor not found")
-        return
-    end
-    for _, data in pairs(editor.level.GameObjects) do
-        warn("[LevelLoader] object", data.toolbox_id, Toolbox.idIndexed[data.toolbox_id],
-            "pos =", tostring(data.position))
-    end
-end
-
-function Loader.Load(source)
-    if type(source) ~= "table" then
-        return false, "Source must be the table returned by the level Lua file"
-    end
-    if type(source.Info) ~= "table" then
-        return false, "Source.Info is missing"
-    end
-    if type(source.Gameplay) ~= "table" then
-        return false, "Source.Gameplay is missing"
-    end
-
-    local editor = getEditorInstance()
-    if not editor then
-        return false, "Editor not found. Open a level in Creator first."
-    end
-
+function Loader.LoadInto(editor, source)
     local level = editor.level
-    if not level or not level.__is_editor or not level.__is_editing then
-        return false, "The active scene is not an editable level"
-    end
-    if type(level.buildFromObjectData) ~= "function" then
-        return false, "buildFromObjectData is unavailable on this level"
-    end
-
-    -- 1) Конвертируем все объекты, ничего не трогая в уровне.
     local blocks = {}
-    local skipped = 0
-    local unmapped = {}
+    local skipped, missing = 0, {}
 
-    for index, sourceObject in ipairs(source.Gameplay) do
+    for _, sourceObject in ipairs(source.Gameplay) do
         local success, objectData, reason = pcall(makeBlock, sourceObject)
         if success and objectData then
             blocks[#blocks + 1] = objectData
         else
             skipped += 1
             local message = tostring(success and reason or objectData)
-            warn("[LevelLoader] Skipped object #" .. tostring(index) .. ": " .. message)
-            if sourceObject.id then
-                unmapped[sourceObject.id] = true
-            end
+            missing[message] = (missing[message] or 0) + 1
         end
     end
 
-    log("Converted", #blocks, "of", #source.Gameplay, "objects")
-
-    if next(unmapped) ~= nil then
-        local ids = {}
-        for id in pairs(unmapped) do
-            ids[#ids + 1] = tostring(id)
-        end
-        table.sort(ids)
-        warn("[LevelLoader] GD ids without mapping: " .. table.concat(ids, ", "))
+    for message, count in pairs(missing) do
+        warn(("[LevelLoader] Пропущено %d: %s"):format(count, message))
     end
 
     if #source.Gameplay > 0 and #blocks == 0 then
-        return false, "No objects could be converted. See 'GD ids without mapping' above."
+        return false, "Ни один объект не удалось преобразовать"
     end
 
-    -- 2) Бэкап, затем очистка и построение.
-    local backup = makeBackup(level)
-
-    local function step(name, fn)
-        local ok, err = pcall(fn)
-        if not ok then
-            warn("[LevelLoader] Step '" .. name .. "' failed: " .. tostring(err))
-            return false, name .. ": " .. tostring(err)
-        end
-        log("Step ok:", name)
-        return true
+    -- Запоминаем старый уровень, чтобы вернуть его при ошибке
+    local oldSettings = level.levelSettings
+    local oldObjects = {}
+    for _, data in pairs(level.GameObjects) do
+        oldObjects[#oldObjects + 1] = data
     end
 
-    local steps = {
-        { "clear", function() clearEditorLevel(editor) end },
-        { "settings", function() applyLevelSettings(level, source.Info) end },
-        { "colors", function() applyColors(level, source.Info) end },
-        { "build", function() level:buildFromObjectData(blocks) end },
-        { "linker", function() level:reloadLinker() end },
-        { "applyLevelSettings", function() level:applyLevelSettings() end },
-        -- Повторно применяем цвета уже после построения, чтобы ничто их не перезаписало.
-        { "colors (final)", function() applyColors(level, source.Info) end },
-        { "applyLevelSettings (final)", function() level:applyLevelSettings() end },
-    }
-
-    for _, entry in ipairs(steps) do
-        local ok, err = step(entry[1], entry[2])
-        if not ok then
-            restoreBackup(editor, backup)
-            return false, err
-        end
-    end
-
-    editor.currentEditorLayer = 0
-    editor.currentRotationOffset = 0
-
-    dumpChannels(level, "final")
-
-    -- Проверяем, что BG реально получил цвет.
-    local okBG, bgColor = pcall(function()
-        return level:resolveColorFromId("BG")
+    local success, errorMessage = pcall(function()
+        clearLevel(editor)
+        level.levelSettings = table.clone(oldSettings)
+        applyColors(level, source.Info)
+        applyLevelSettings(level, source.Info)
+        build(editor, blocks)
+        editor.currentEditorLayer = 0
+        editor.currentRotationOffset = 0
     end)
-    if okBG then
-        log("Resolved BG color:", tostring(bgColor))
-    end
 
-    -- 3) Проверка результата.
-    local actual = countObjects(level)
-    log("Objects in level after build:", actual)
-
-    if #blocks > 0 and actual == 0 then
-        restoreBackup(editor, backup)
-        return false, "buildFromObjectData ran, but the level has 0 objects."
+    if not success then
+        warn("[LevelLoader] Load failed: " .. tostring(errorMessage))
+        local restored, restoreError = pcall(function()
+            clearLevel(editor)
+            level.levelSettings = oldSettings
+            build(editor, oldObjects)
+        end)
+        if not restored then
+            warn("[LevelLoader] Restore failed: " .. tostring(restoreError))
+        end
+        return false, errorMessage
     end
 
     return true, {
         name = source.Info.name or "Unnamed",
-        loaded = actual,
+        loaded = #blocks,
         skipped = skipped,
     }
+end
+
+function Loader.Load(source)
+    if type(source) ~= "table" or type(source.Info) ~= "table" or type(source.Gameplay) ~= "table" then
+        return false, "Файл уровня должен возвращать таблицы Info и Gameplay"
+    end
+
+    local editor = getEditorInstance()
+    if not editor then
+        return false, "Editor not found. Open a level in Creator first."
+    end
+    local level = editor.level
+    if not level.__is_editor or not level.__is_editing then
+        return false, "The active scene is not an editable level"
+    end
+
+    return Loader.LoadInto(editor, source)
 end
 
 return Loader
