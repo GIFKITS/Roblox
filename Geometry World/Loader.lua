@@ -3,6 +3,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 
 local Block = require(Shared.Classes.Level.Block)
 local ZOrderFinder = require(Shared.Classes.Level.ZOrderFinder)
+local Nodekit = require(ReplicatedStorage.Packages.Nodekit)
+local Director = Nodekit.Director
 
 local Loader = {}
 
@@ -17,7 +19,6 @@ local GAME_MODE_MAP = {
     [7] = 8, -- Swing
 }
 
--- Geometry Dash Z-layer values -> the layer names used by ZOrderFinder.
 local Z_LAYER_MAP = {
     [0] = "B4",
     [1] = "B3",
@@ -28,6 +29,33 @@ local Z_LAYER_MAP = {
     [6] = "T3",
     [7] = "T4",
 }
+
+-- CreatorScene stores the live Editor instance in _editorInstance.
+-- During the loading transition, DWLoadingScene stores CreatorScene in _scene.
+local function getEditorInstance()
+    local success, scene = pcall(function()
+        return Director:getInstance():getRunningScene()
+    end)
+
+    if not success or not scene then
+        return nil
+    end
+
+    local visited = {}
+
+    while scene and not visited[scene] do
+        visited[scene] = true
+
+        local editor = scene._editorInstance
+        if editor and editor.level then
+            return editor
+        end
+
+        scene = scene._scene
+    end
+
+    return nil
+end
 
 local function number(value, fallback)
     local result = tonumber(value)
@@ -50,6 +78,7 @@ local function getProperty(properties, id)
     if value == nil then
         value = properties[tostring(id)]
     end
+
     return value
 end
 
@@ -102,7 +131,6 @@ local function applyLevelSettings(level, info)
 
     local speed = number(readSetting(info, "kA4", "speed"), nil)
     if speed ~= nil then
-        -- GD speed index 0 is normal speed; the game's internal index 2 is normal.
         local speedMap = { [0] = 2, [1] = 1, [2] = 3, [3] = 4, [4] = 5 }
         settings.gameplaySpeed = speedMap[speed] or settings.gameplaySpeed
     end
@@ -208,7 +236,20 @@ local function applyColors(level, info)
                 channelData.useAdditiveBrightness = enabled(hsv[5])
             end
 
-            level:setColorChannelData(colorId, channelData)
+            -- The game's method accepts a channel ID, property name, and value.
+            for property, value in pairs(channelData) do
+                local success, errorMessage = pcall(
+                    level.setColorChannelData,
+                    level,
+                    colorId,
+                    property,
+                    value
+                )
+                if not success then
+                    warn("[LevelLoader] Could not set color channel property "
+                        .. tostring(property) .. ": " .. tostring(errorMessage))
+                end
+            end
         end
     end
 end
@@ -281,8 +322,6 @@ local function applyTriggerProperties(objectData, properties)
         return
     end
 
-    -- These names are checked against the particular object's default TriggerData,
-    -- so unrelated fields on other trigger types are left untouched.
     local mappings = {
         [10] = { "duration" },
         [11] = { "touch" },
@@ -326,6 +365,7 @@ end
 local function makeBlock(sourceObject)
     local properties = sourceObject.properties or {}
     local toolboxId = number(sourceObject.id, nil)
+
     if not toolboxId then
         return nil, "object has no numeric id"
     end
@@ -396,13 +436,13 @@ local function makeBlock(sourceObject)
     applyGroups(objectData, properties)
     applyTriggerProperties(objectData, properties)
 
-    -- Extras whose internal names are confirmed by the game's Block/Objects code.
     if getProperty(properties, 96) ~= nil then
         objectData.__extraData.NoGlow = enabled(getProperty(properties, 96))
     end
     if getProperty(properties, 103) ~= nil then
         objectData.__extraData.HighDetail = enabled(getProperty(properties, 103))
     end
+
     return objectData
 end
 
@@ -431,51 +471,68 @@ local function clearEditorLevel(editor)
     level:reloadLinker()
 end
 
-function Loader.Load(editor, source)
-    assert(type(editor) == "table" and editor.level, "Loader.Load expects the active Editor instance as the first argument")
-    assert(type(source) == "table", "Source must be the table returned by the decompiled Lua file")
-    assert(type(source.Info) == "table", "Source.Info is missing")
-    assert(type(source.Gameplay) == "table", "Source.Gameplay is missing")
+function Loader.GetEditor()
+    return getEditorInstance()
+end
+
+function Loader.Load(source)
+    if type(source) ~= "table" then
+        return false, "Source must be the table returned by the level Lua file"
+    end
+    if type(source.Info) ~= "table" then
+        return false, "Source.Info is missing"
+    end
+    if type(source.Gameplay) ~= "table" then
+        return false, "Source.Gameplay is missing"
+    end
+
+    local editor = getEditorInstance()
+    if not editor then
+        return false, "Editor not found. Open a level in Creator first."
+    end
 
     local level = editor.level
-    assert(level.__is_editor and level.__is_editing, "The supplied Editor is not currently editing a level")
-    assert(type(level.buildFromObjectData) == "function", "Editor level does not expose buildFromObjectData")
+    if not level or not level.__is_editor or not level.__is_editing then
+        return false, "The active scene is not an editable level"
+    end
+    if type(level.buildFromObjectData) ~= "function" then
+        return false, "buildFromObjectData is unavailable on this level"
+    end
 
     local blocks = {}
     local skipped = 0
 
     for index, sourceObject in ipairs(source.Gameplay) do
-        local objectData, reason = makeBlock(sourceObject)
-        if objectData then
+        local success, objectData, reason = pcall(makeBlock, sourceObject)
+        if success and objectData then
             blocks[#blocks + 1] = objectData
         else
             skipped = skipped + 1
-            warn("[LevelLoader] Skipped object #" .. tostring(index) .. ": " .. tostring(reason))
+            warn("[LevelLoader] Skipped object #" .. tostring(index) .. ": " .. tostring(success and reason or objectData))
         end
     end
 
     if #source.Gameplay > 0 and #blocks == 0 then
-        return false, "No objects could be converted. Check that Source.Gameplay IDs match this game's Toolbox IDs."
+        return false, "No objects could be converted. Check that the exported IDs match this game's Toolbox IDs."
     end
 
-    -- Prepare the complete object list before clearing the current editor level.
-    clearEditorLevel(editor)
-
-    local ok, errorMessage = pcall(function()
+    -- Convert all objects before clearing the current level.
+    local success, errorMessage = pcall(function()
+        clearEditorLevel(editor)
         applyLevelSettings(level, source.Info)
         applyColors(level, source.Info)
         level:buildFromObjectData(blocks)
         level:reloadLinker()
         level:applyLevelSettings()
+
+        editor.currentEditorLayer = 0
+        editor.currentRotationOffset = 0
     end)
 
-    if not ok then
+    if not success then
         warn("[LevelLoader] Load failed: " .. tostring(errorMessage))
         return false, errorMessage
     end
-
-    editor.currentEditorLayer = 0
-    editor.currentRotationOffset = 0
 
     return true, {
         name = source.Info.name or "Unnamed",
