@@ -1,3 +1,4 @@
+setthreadidentity(2)
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
 
 local Shared = ReplicatedFirst:WaitForChild("Shared")
