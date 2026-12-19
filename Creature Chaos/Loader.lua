@@ -1,6 +1,49 @@
 local PlaceId = 10785055221
 if getgenv().gifscript then warn("script is already running") return elseif game.PlaceId ~= PlaceId then warn("Invalid Place") return end
 
+-- SETUP --
+
 getgenv().gifscript = {connections = {}, hooks = {}}
 local gifscript = getgenv().gifscript
 
+-- MODULES --
+
+local unloader = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Unloader.lua"))
+local char = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Rooms-Autowalk/Utils/char.lua"))()
+gifscript.char = char
+
+-- UI --
+
+local fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+local window = fluent:CreateWindow({
+	Title = "Creature Chaos",
+	SubTitle = "by gifkits",
+	TabWidth = 160,
+	Size = UDim2.fromOffset(580, 460),
+	Acrylic = false,
+	Theme = "Darker",
+	MinimizeKey = Enum.KeyCode.LeftAlt,
+})
+
+local tabs = {
+	main = window:AddTab({ Title = "Main", Icon = "home" }),
+  combat = window:AddTab({ Title = "Combat", Icon = "sword" }),
+}
+
+gifscript.ui = {}
+gifscript.ui.lib = fluent
+gifscript.ui.window = window
+gifscript.ui.tabs = tabs
+
+tabs.other:AddButton({Title = "Unload", Description = "unloads script", Callback = function()
+  unloader()
+end})
+table.insert(gifscript.connections, fluent.GUI.Destroying:Connect(function()
+	unloader()
+end))
+
+fluent:ToggleTransparency(false)
+window:SelectTab(1)
+
+-- Callback --
+warn("Loaded")
