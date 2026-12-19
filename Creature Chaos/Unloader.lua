@@ -12,7 +12,7 @@ for _,hook in pairs(gifscript.hooks) do
 	hook[1][2] = hook[3]
 end
 
-if gifscript.ui.lib.GUI.Parent then gifscript.ui.lib:Destroy() end
+if not gifscript.ui.lib.Unloaded then gifscript.ui.lib:Destroy() end
 gifscript.onUnload:Destroy()
 getgenv().gifscript = nil
 
