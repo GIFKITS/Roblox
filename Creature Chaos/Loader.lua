@@ -6,6 +6,9 @@ if getgenv().gifscript then warn("script is already running") return elseif game
 getgenv().gifscript = {connections = {}, hooks = {}}
 local gifscript = getgenv().gifscript
 
+gifscript.onUnload = Instance.new("BindableEvent")
+gifscript.unloaded = false
+
 -- MODULES --
 
 local unloader = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Unloader.lua"))
