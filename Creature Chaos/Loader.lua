@@ -9,7 +9,7 @@ local gifscript = getgenv().gifscript
 -- MODULES --
 
 local unloader = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Unloader.lua"))
-local char = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Rooms-Autowalk/Utils/char.lua"))()
+local char = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Utils/Char.lua"))()
 gifscript.char = char
 
 -- UI --
