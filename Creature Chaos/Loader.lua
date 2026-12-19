@@ -26,8 +26,8 @@ local window = fluent:CreateWindow({
 })
 
 local tabs = {
-	main = window:AddTab({ Title = "Main", Icon = "home" }),
-  combat = window:AddTab({ Title = "Combat", Icon = "sword" }),
+    main = window:AddTab({ Title = "Main", Icon = "home" }),
+    combat = window:AddTab({ Title = "Combat", Icon = "sword" }),
 }
 
 gifscript.ui = {}
@@ -35,7 +35,7 @@ gifscript.ui.lib = fluent
 gifscript.ui.window = window
 gifscript.ui.tabs = tabs
 
-tabs.other:AddButton({Title = "Unload", Description = "unloads script", Callback = function()
+tabs.main:AddButton({Title = "Unload", Description = "unloads script", Callback = function()
   unloader()
 end})
 table.insert(gifscript.connections, fluent.GUI.Destroying:Connect(function()
