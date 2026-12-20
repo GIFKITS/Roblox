@@ -25,12 +25,16 @@ end
 
 local function GetMouseCharacter()
 	local closest, distance
-	for _,player in pairs(players:GetPlayers()) do
-		local pos, visible = workspace.CurrentCamera:WorldToViewportPoint(char.root.Position)
+	for _, player in pairs(players:GetPlayers()) do
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if not root or player == players.LocalPlayer then continue end
+
+		local pos, visible = workspace.CurrentCamera:WorldToViewportPoint(root.Position)
 		local dist = (Vector2.new(pos.X, pos.Y) - Vector2.new(mouse.X, mouse.Y)).Magnitude
 
 		if not visible or (distance and dist >= distance) then continue end
-		closest, distance = char.character, dist
+		closest, distance = character, dist
 	end
 	return closest
 end
@@ -41,6 +45,12 @@ local rangedWeaponTitle = combatTab:AddParagraph({Title = "Current Ranged Weapon
 local aimbotToggle = combatTab:AddToggle("aimbotToggle", {Title = "Aimbot (Ranged Weapons)", Description = "", Default = false})
 
 local selectedCharacter = nil
+
+-- Unload --
+
+gifscript.onUnload.Event:Connect(function()
+	esp.removeEsp("aimbotSelection")
+end)
 
 -- Loop --
 
@@ -54,5 +64,5 @@ table.insert(gifscript.connections, runService.Heartbeat:Connect(function(DeltaT
 	if newSelected ~= selectedCharacter then esp.removeEsp("aimbotSelection") end
 	selectedCharacter = newSelected
 	
-	esp.addEsp(selectedCharacter, "aimbotSelection", Color3.fromRGB(255, 0, 0))
+	esp.addEsp(selectedCharacter, "aimbotSelection", Color3.fromRGB(0, 255, 0))
 end))
