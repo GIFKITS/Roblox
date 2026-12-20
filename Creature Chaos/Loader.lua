@@ -48,5 +48,9 @@ end))
 fluent:ToggleTransparency(false)
 window:SelectTab(1)
 
+-- Tabs --
+
+local combat = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Tabs/Combat.lua"))()
+
 -- Callback --
 warn("Loaded")
