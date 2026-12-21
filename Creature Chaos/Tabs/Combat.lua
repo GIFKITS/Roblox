@@ -65,11 +65,12 @@ table.insert(gifscript.connections, userInput.InputBegan:Connect(function(input,
 	local root: BasePart = selectedCharacter:FindFirstChild("HumanoidRootPart")
 	if not root then return end
 	
-	local position = root.Position
+	local position = root.Position + root.AssemblyLinearVelocity
 	local event: RemoteEvent = rangedWeapon:FindFirstChildOfClass("RemoteEvent")
 	
 	if not event then return end
 	event:FireServer("Hold")
+	task.wait(1.1)
 	event:FireServer("Fire", position)
 end))
 
