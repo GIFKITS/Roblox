@@ -61,6 +61,7 @@ end))
 -- Tabs --
 
 local combat = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Tabs/Combat.lua"))()
+local _game = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Tabs/Game.lua"))()
 
 -- Callback --
 warn("Loaded")
