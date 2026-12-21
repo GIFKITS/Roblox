@@ -29,8 +29,9 @@ local window = fluent:CreateWindow({
 })
 
 local tabs = {
-    main = window:AddTab({ Title = "Main", Icon = "home" }),
-    combat = window:AddTab({ Title = "Combat", Icon = "sword" }),
+	main = window:AddTab({ Title = "Main", Icon = "home" }),
+	combat = window:AddTab({ Title = "Combat", Icon = "sword" }),
+	game = window:AddTab({ Title = "Game", Icon = "crown" }),
 }
 
 gifscript.ui = {}
@@ -39,7 +40,7 @@ gifscript.ui.window = window
 gifscript.ui.tabs = tabs
 
 tabs.main:AddButton({Title = "Unload", Description = "unloads script", Callback = function()
-  unloader()
+	unloader()
 end})
 table.insert(gifscript.connections, fluent.GUI.Destroying:Connect(function()
 	unloader()
@@ -47,6 +48,15 @@ end))
 
 fluent:ToggleTransparency(false)
 window:SelectTab(1)
+
+-- General Hearbeat --
+
+local runService = game:GetService("RunService")
+gifscript.heartbeat = {}
+
+table.insert(gifscript.connections, runService.Heartbeat:Connect(function(delta)
+	for _,callback in pairs(gifscript.heartbeat) do callback(delta) end
+end))
 
 -- Tabs --
 
