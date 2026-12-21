@@ -17,6 +17,27 @@ local combatTab = tabs.combat
 
 -- Aimbot --
 
+local function getTargetPosition(origin: Vector3, speed: number, character: Model): Vector3?
+	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then return nil end
+	local pos, vel = root.Position, root.AssemblyLinearVelocity
+	local d = pos - origin
+	local a = vel:Dot(vel) - speed * speed
+	local b = 2 * d:Dot(vel)
+	local c = d:Dot(d)
+	local t: number
+	if math.abs(a) < 1e-4 then
+		t = math.abs(b) < 1e-4 and 0 or -c / b
+	else
+		local disc = b * b - 4 * a * c
+		if disc < 0 then return nil end
+		local s = math.sqrt(disc)
+		local t1, t2 = (-b - s) / (2 * a), (-b + s) / (2 * a)
+		t = (t1 > 0 and t2 > 0) and math.min(t1, t2) or math.max(t1, t2)
+	end
+	return pos + vel * math.max(t, 0)
+end
+
 local function getRangedWeapon()
 	local character: Model = char.character
 	local backpackWeapon = backpack:FindFirstChild("trident") or backpack:FindFirstChild("bow")
@@ -68,8 +89,10 @@ table.insert(gifscript.connections, userInput.InputBegan:Connect(function(input,
 	local event: RemoteEvent = rangedWeapon:FindFirstChildOfClass("RemoteEvent")
 	if not event then return end
 	event:FireServer("Hold")
-	task.wait(1.1)
-	event:FireServer("Fire", root.Position + root.AssemblyLinearVelocity)
+	task.wait(1.2)
+	
+	local targetPosition = getTargetPosition(char.root.Position, 1337, selectedCharacter)
+	event:FireServer("Fire", targetPosition)
 end))
 
 table.insert(gifscript.connections, runService.Heartbeat:Connect(function(DeltaTime)
