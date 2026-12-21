@@ -33,7 +33,7 @@ end)
 table.insert(gifscript.heartbeat, function(delta)
 	if autoWinHumanToggle.Value then
 		if not savedPosition then freecam:Enable() savedPosition = char.root.CFrame end
-		if char.checkCharacter() then char.root.CFrame = CFrame.new(0, -250, 0) char.root.AssemblyLinearVelocity = Vector3.zero end
+		if char.checkCharacter() then char.root.CFrame = CFrame.new(0, 1000, 0) char.root.AssemblyLinearVelocity = Vector3.zero end
 	elseif not autoWinHumanToggle.Value and savedPosition then
 		if char.checkCharacter() then char.root.CFrame = savedPosition end
 		freecam:Disable() savedPosition = nil
