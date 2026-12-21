@@ -1,67 +1,46 @@
-local PlaceId = 10785055221
-if getgenv().gifscript then warn("script is already running") return end
-
--- SETUP --
-
-getgenv().gifscript = {connections = {}, hooks = {}}
+if not getgenv().gifscript then return end
 local gifscript = getgenv().gifscript
 
-gifscript.onUnload = Instance.new("BindableEvent")
-gifscript.unloaded = false
+-- Modules --
 
--- MODULES --
-
-local unloader = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Unloader.lua"))
-local char = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Utils/Char.lua"))()
-gifscript.char = char
+local char = gifscript.char
+local freecam = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Utils/Freecam.lua"))()
 
 -- UI --
 
-local fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
-local window = fluent:CreateWindow({
-	Title = "Creature Chaos",
-	SubTitle = "by gifkits",
-	TabWidth = 160,
-	Size = UDim2.fromOffset(580, 460),
-	Acrylic = false,
-	Theme = "Darker",
-	MinimizeKey = Enum.KeyCode.LeftAlt,
-})
+local fluent = gifscript.ui.lib
+local tabs = gifscript.ui.tabs
+local tab = tabs.game
 
-local tabs = {
-	main = window:AddTab({ Title = "Main", Icon = "home" }),
-	combat = window:AddTab({ Title = "Combat", Icon = "sword" }),
-	game = window:AddTab({ Title = "Game", Icon = "crown" }),
-}
+-- Auto Win (Human) --
 
-gifscript.ui = {}
-gifscript.ui.lib = fluent
-gifscript.ui.window = window
-gifscript.ui.tabs = tabs
+tab:AddSection("Auto Win")
 
-tabs.main:AddButton({Title = "Unload", Description = "unloads script", Callback = function()
-	unloader()
-end})
-table.insert(gifscript.connections, fluent.GUI.Destroying:Connect(function()
-	unloader()
-end))
+local savedPosition = nil
+local autoWinHumanToggle = tab:AddToggle("autoWinHumanToggle", {Title = "Auto Win (Human)", Description = "teleports your character to a safe place", Default = false})
 
-fluent:ToggleTransparency(false)
-window:SelectTab(1)
+-- Unload --
 
--- General Hearbeat --
+gifscript.onUnload.Event:Once(function()
+	if not autoWinHumanToggle.Value or not savedPosition or not char.checkCharacter() then return end
+	char.root.Position = savedPosition
+	savedPosition = nil
+	char.root.Anchored = false
+	freecam:Disable()
+end)
 
-local runService = game:GetService("RunService")
-gifscript.heartbeat = {}
+-- Connections --
 
-table.insert(gifscript.connections, runService.Heartbeat:Connect(function(delta)
-	for _,callback in pairs(gifscript.heartbeat) do callback(delta) end
-end))
-
--- Tabs --
-
-local combat = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Tabs/Combat.lua"))()
-local _game = loadstring(game:HttpGet("https://raw.githubusercontent.com/GIFKITS/Roblox/refs/heads/main/Creature%20Chaos/Tabs/Game.lua"))()
-
--- Callback --
-warn("Loaded")
+table.insert(gifscript.heartbeat, function(delta)
+	if not autoWinHumanToggle.Value and savedPosition and char.checkCharacter() then
+		char.root.Position = savedPosition
+		savedPosition = nil
+		char.root.Anchored = false
+		freecam:Disable()
+	end
+	if not autoWinHumanToggle or savedPosition or not char.checkCharacter() then return end
+	freecam:Enable()
+	savedPosition = char.root.Position
+	char.root.Position = Vector3.new(0, 10000, 0)
+	char.root.Anchored = true
+end)
