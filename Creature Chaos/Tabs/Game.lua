@@ -22,25 +22,20 @@ local autoWinHumanToggle = tab:AddToggle("autoWinHumanToggle", {Title = "Auto Wi
 -- Unload --
 
 gifscript.onUnload.Event:Once(function()
-	if not autoWinHumanToggle.Value or not savedPosition or not char.checkCharacter() then return end
-	char.root.Position = savedPosition
-	savedPosition = nil
-	char.root.Anchored = false
-	freecam:Disable()
+	if autoWinHumanToggle.Value and savedPosition then
+		if char.checkCharacter() then char.root.Position = savedPosition char.root.Anchored = false end
+		freecam:Disable() savedPosition = nil
+	end
 end)
 
 -- Connections --
 
 table.insert(gifscript.heartbeat, function(delta)
-	if not autoWinHumanToggle.Value and savedPosition and char.checkCharacter() then
-		char.root.Position = savedPosition
-		savedPosition = nil
-		char.root.Anchored = false
-		freecam:Disable()
+	if autoWinHumanToggle.Value then
+		if not savedPosition then freecam:Enable() savedPosition = char.root.Position end
+		if char.checkCharacter() then char.root.Position = Vector3.new(0, 10000, 0) char.root.Anchored = true end
+	elseif not autoWinHumanToggle.Value and savedPosition then
+		if char.checkCharacter() then char.root.Position = savedPosition char.root.Anchored = false end
+		freecam:Disable() savedPosition = nil
 	end
-	if not autoWinHumanToggle or savedPosition or not char.checkCharacter() then return end
-	freecam:Enable()
-	savedPosition = char.root.Position
-	char.root.Position = Vector3.new(0, 10000, 0)
-	char.root.Anchored = true
 end)
