@@ -91,7 +91,7 @@ table.insert(gifscript.connections, userInput.InputBegan:Connect(function(input,
 	event:FireServer("Hold")
 	task.wait(1.2)
 	
-	local targetPosition = getTargetPosition(char.root.Position, 1337, selectedCharacter)
+	local targetPosition = getTargetPosition(char.root.Position, 1000, selectedCharacter)
 	event:FireServer("Fire", targetPosition)
 end))
 
