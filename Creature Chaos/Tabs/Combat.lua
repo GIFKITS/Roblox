@@ -8,6 +8,7 @@ local backpack = char.player.Backpack
 
 local runService = game:GetService("RunService")
 local players = game:GetService("Players")
+local userInput = game:GetService("UserInputService")
 
 local ui = gifscript.ui
 local tabs = ui.tabs
@@ -44,21 +45,46 @@ combatTab:AddSection("Ranged Weapon Aimbot")
 local rangedWeaponTitle = combatTab:AddParagraph({Title = "Current Ranged Weapon: nil"})
 local aimbotToggle = combatTab:AddToggle("aimbotToggle", {Title = "Aimbot (Ranged Weapons)", Description = "", Default = false})
 
-local selectedCharacter = nil
+local selectedCharacter: Model? = nil
 
 -- Unload --
 
 gifscript.onUnload.Event:Connect(function()
+	if aimbotToggle.Value and getRangedWeapon() then getRangedWeapon().Enabled = true end
 	esp.removeEsp("aimbotSelection")
 end)
 
--- Loop --
+-- Connections --
+
+table.insert(gifscript.connections, userInput.InputBegan:Connect(function(input, event)
+	if event or input.UserInputType ~= Enum.UserInputType.MouseButton1 or not aimbotToggle.Value then return end
+	
+	local rangedWeapon = getRangedWeapon()
+	if not selectedCharacter or not rangedWeapon then return end
+	
+	local root: BasePart = selectedCharacter:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+	
+	local position = root.Position + root.AssemblyLinearVelocity
+	local event: RemoteEvent = rangedWeapon:FindFirstChildOfClass("RemoteEvent")
+	
+	if not event then return end
+	event:FireServer("Hold")
+	event:FireServer("Fire", position)
+end))
 
 table.insert(gifscript.connections, runService.Heartbeat:Connect(function(DeltaTime)
 	if not char.checkCharacter() then return end
-	rangedWeaponTitle:SetTitle("Current Ranged Weapon: "..tostring(getRangedWeapon()))
 	
-	if not aimbotToggle.Value then return end
+	local rangedWeapon = getRangedWeapon()
+	rangedWeaponTitle:SetTitle("Current Ranged Weapon: "..tostring(rangedWeapon))
+	
+	if not aimbotToggle.Value then
+		if rangedWeapon then rangedWeapon.Enabled = true end
+		return
+	else
+		if rangedWeapon then rangedWeapon.Enabled = false end
+	end
 	
 	local newSelected = GetMouseCharacter()
 	if newSelected ~= selectedCharacter then esp.removeEsp("aimbotSelection") end
