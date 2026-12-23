@@ -13,13 +13,12 @@ function Actions.UpdateAction(self)
 
 	for _,Action in ipairs(List) do
 		local TargetVector, Params = Action.Callback()
-
-		if TargetVector then
-			Action.Params = Params
-			self.CurrentAction = Action
-			self.TargetVector = TargetVector
-			return
-		end
+		if not TargetVector then continue end
+		
+		Action.Params = Params
+		self.CurrentAction = Action
+		self.TargetVector = TargetVector
+		return
 	end
 
 	self.CurrentAction = nil
